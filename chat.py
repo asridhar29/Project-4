@@ -3,15 +3,26 @@ import argparse
 import json
 import os
 import shlex
+import sys
+from pathlib import Path
 
+import git
 from dotenv import load_dotenv
 from groq import Groq
 from tools.calculate import calculate
 from tools.ls import ls
 from tools.cat import cat
 from tools.grep import grep
+from tools.doctests import doctests
+from tools.write_file import write_file
+from tools.write_files import write_files
+from tools.rm import rm
 
-functions = {'calculate': calculate, 'ls': ls, 'cat': cat, 'grep': grep}
+functions = {
+    'calculate': calculate, 'ls': ls, 'cat': cat, 'grep': grep,
+    'doctests': doctests, 'write_file': write_file,
+    'write_files': write_files, 'rm': rm,
+}
 tool_specs = [
     {'type': 'function', 'function': {
         'name': 'calculate', 'description': 'Evaluate an arithmetic expression.',
@@ -29,6 +40,34 @@ tool_specs = [
         'parameters': {'type': 'object', 'properties': {
             'regex': {'type': 'string'}, 'path': {'type': 'string'}},
             'required': ['regex', 'path']}}},
+    {'type': 'function', 'function': {
+        'name': 'doctests',
+        'description': 'Run verbose doctests on a Python file and return the report.',
+        'parameters': {'type': 'object', 'properties': {
+            'path': {'type': 'string'}}, 'required': ['path']}}},
+    {'type': 'function', 'function': {
+        'name': 'write_file',
+        'description': 'Write a UTF-8 file and commit it. Returns the doctest '
+                       'report for Python files.',
+        'parameters': {'type': 'object', 'properties': {
+            'path': {'type': 'string'}, 'contents': {'type': 'string'},
+            'commit_message': {'type': 'string'}},
+            'required': ['path', 'contents', 'commit_message']}}},
+    {'type': 'function', 'function': {
+        'name': 'write_files',
+        'description': 'Write several UTF-8 files in one commit. Returns doctest '
+                       'reports for Python files.',
+        'parameters': {'type': 'object', 'properties': {
+            'files': {'type': 'array', 'items': {'type': 'object', 'properties': {
+                'path': {'type': 'string'}, 'contents': {'type': 'string'}},
+                'required': ['path', 'contents']}},
+            'commit_message': {'type': 'string'}},
+            'required': ['files', 'commit_message']}}},
+    {'type': 'function', 'function': {
+        'name': 'rm',
+        'description': 'Delete tracked files matching a path or glob and commit.',
+        'parameters': {'type': 'object', 'properties': {
+            'path': {'type': 'string'}}, 'required': ['path']}}},
 ]
 
 
@@ -72,14 +111,14 @@ class Chat:
                 try:
                     arguments = json.loads(call.function.arguments)
                     result = functions[call.function.name](**arguments)
-                except (KeyError, ValueError, TypeError, OSError) as error:
+                except (KeyError, ValueError, TypeError, OSError, git.GitError) as error:
                     result = f'Tool error: {error}'
                 self.messages.append({
                     'role': 'tool', 'tool_call_id': call.id, 'content': str(result),
                 })
 
 
-def repl():
+def repl(chat=None):
     """Run manual commands without an API key, or send questions to the model.
 
     >>> from unittest.mock import patch
@@ -89,7 +128,8 @@ def repl():
     >>> with patch('builtins.input', side_effect=KeyboardInterrupt):
     ...     repl()
     """
-    chat = Chat()
+    if chat is None:
+        chat = Chat()
     try:
         while True:
             text = input('chat> ')
@@ -108,22 +148,68 @@ def repl():
         return
 
 
+def is_git_root():
+    """Return True if the current folder is the top of a Git working tree.
+
+    A working tree has either a .git folder or a .git file, and
+    git.Repo('.') understands both. Without search_parent_directories it
+    refuses to look in parent folders, so a subfolder gives False.
+
+    >>> from unittest.mock import patch
+    >>> with patch('git.Repo', side_effect=git.InvalidGitRepositoryError):
+    ...     is_git_root()
+    False
+    """
+    try:
+        repo = git.Repo('.')
+    except (git.InvalidGitRepositoryError, git.NoSuchPathError):
+        return False
+    folder = repo.working_tree_dir  # None for a "bare" repository
+    repo.close()
+    return folder is not None and Path(folder).resolve() == Path.cwd().resolve()
+
+
+def load_agents_file(chat):
+    """Add AGENTS.md (read with the cat tool) to the conversation if it exists.
+
+    >>> load_agents_file(Chat()) is None
+    True
+    """
+    if not os.path.isfile('AGENTS.md'):
+        return
+    text = cat('AGENTS.md')
+    if text == 'Cannot read file':
+        return
+    chat.messages.append({
+        'role': 'system',
+        'content': 'Project instructions from AGENTS.md:\n' + text,
+    })
+
+
 def main():
     """Support one question on the command line or an interactive session.
 
     >>> import sys
     >>> from unittest.mock import patch
-    >>> with patch.object(sys, 'argv', ['chat']), patch(__name__ + '.repl') as loop:
+    >>> with patch.object(sys, 'argv', ['chat']), \\
+    ...         patch(__name__ + '.is_git_root', return_value=True), \\
+    ...         patch(__name__ + '.repl') as loop:
     ...     main()
     ...     loop.assert_called_once()
     """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('message', nargs='?')
     args = parser.parse_args()
+    if not is_git_root():
+        print('Error: run chat from the root folder of a Git repository '
+              '(the folder that contains .git).')
+        sys.exit(1)
+    conversation = Chat()
+    load_agents_file(conversation)
     if args.message:
-        print(Chat().send_message(args.message))
+        print(conversation.send_message(args.message))
     else:
-        repl()
+        repl(conversation)
 
 
 if __name__ == '__main__':
