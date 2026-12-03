@@ -75,13 +75,18 @@ def make_report(path):
     return f'Doctest report for {path} ({status}):\n{output}'
 
 
-def undo(repo, backups):
-    """Put every file back the way it was and unstage it."""
+def undo(repo, backups, new_folders):
+    """Put every file back the way it was, unstage it, and remove new folders."""
     for path, original in backups.items():
         if original is None:
             Path(path).unlink(missing_ok=True)
         else:
             Path(path).write_bytes(original)
+    for folder in reversed(new_folders):   # deepest folder first
+        try:
+            folder.rmdir()                 # only works if it is empty
+        except OSError:
+            pass
     try:
         repo.git.reset('-q', '--', *backups)
     except git.GitError:
@@ -108,8 +113,12 @@ def write_files(files, commit_message):
     except git.GitError:
         return 'Error: the current folder is not a Git repository'
     backups = {}
+    new_folders = []   # folders this call will create, outermost first
     for path in paths:
         backups[path] = Path(path).read_bytes() if Path(path).is_file() else None
+        for folder in reversed(Path(path).parents):
+            if str(folder) != '.' and not folder.exists() and folder not in new_folders:
+                new_folders.append(folder)
     try:
         for entry in files:
             if entry.get('diff') is not None:
@@ -121,7 +130,7 @@ def write_files(files, commit_message):
             target.write_text(entry['contents'], encoding='utf-8', newline='')
         made_commit = commit_files(repo, paths, commit_message)
     except (OSError, ValueError, git.GitError) as error:
-        undo(repo, backups)
+        undo(repo, backups, new_folders)
         return f'Error: {error}. No changes were kept.'
     finally:
         repo.close()

@@ -254,3 +254,33 @@ def test_batch_with_two_patches_to_different_files(repo):
     assert Path('a.txt').read_text(encoding='utf-8') == new_a
     assert Path('b.txt').read_text(encoding='utf-8') == new_b
     assert commit_count(repo) == count + 1
+
+
+# ----- extra checks added while verifying patching -----
+
+def test_diff_with_different_old_and_new_names(repo):
+    count = setup_file(repo)
+    setup_file(repo, 'other.txt')
+    count = commit_count(repo)
+    diff = ('--- a/data.txt\n+++ b/other.txt\n@@ -1,3 +1,3 @@\n'
+            ' line 1\n-line 2\n+changed\n line 3\n')
+    result = write_file('data.txt', commit_message='bad', diff=diff)
+    assert result.startswith('Error')
+    nothing_changed(repo, count)
+    assert Path('other.txt').read_text(encoding='utf-8') == ORIGINAL
+
+
+def test_diff_header_that_points_outside_the_folder(repo):
+    count = setup_file(repo)
+    diff = make_diff('data.txt', ORIGINAL, edited({3: 'x\n'})).replace(
+        '+++ b/data.txt', '+++ b/../escape.txt')
+    assert write_file('data.txt', commit_message='bad', diff=diff).startswith('Error')
+    nothing_changed(repo, count)
+    assert not Path('../escape.txt').exists()
+
+
+def test_empty_diff_is_rejected(repo):
+    count = setup_file(repo)
+    result = write_files([{'path': 'data.txt', 'diff': ''}], 'empty')
+    assert result.startswith('Error')
+    nothing_changed(repo, count)

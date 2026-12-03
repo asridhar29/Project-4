@@ -182,3 +182,34 @@ def test_rm_leaves_untracked_files_alone(repo):
     assert rm('loose.txt') == 'No tracked files matched'
     assert Path('loose.txt').exists()
     assert commit_count(repo) == before
+
+
+# ----- a failure during the commit leaves nothing behind -----
+
+def test_commit_failure_removes_new_files_and_folders(repo):
+    write_file('.gitignore', '*.log\n', 'ignore logs')
+    before = commit_count(repo)
+    result = write_files([
+        {'path': 'ok.txt', 'contents': 'fine'},
+        {'path': 'newdir/deeper/x.log', 'contents': 'git refuses to add this'},
+    ], 'will fail')
+    assert result.startswith('Error')
+    assert not Path('ok.txt').exists()
+    assert not Path('newdir').exists()          # new folders are removed too
+    assert commit_count(repo) == before
+    assert repo.git.status('--porcelain') == ''
+
+
+def test_commit_failure_restores_an_edited_file(repo):
+    write_file('.gitignore', '*.log\n', 'ignore logs')
+    write_file('keep.txt', 'original', 'add keep')
+    before = commit_count(repo)
+    result = write_files([
+        {'path': 'keep.txt', 'contents': 'edited'},
+        {'path': 'bad.log', 'contents': 'ignored'},
+    ], 'will fail')
+    assert result.startswith('Error')
+    assert Path('keep.txt').read_text(encoding='utf-8') == 'original'
+    assert not Path('bad.log').exists()
+    assert commit_count(repo) == before
+    assert repo.git.status('--porcelain') == ''

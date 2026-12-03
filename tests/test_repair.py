@@ -217,3 +217,45 @@ def test_repair_with_a_real_chat_and_fake_model(repo):
     assert conversation.messages[0]['role'] == 'user'
     assert 'totals.py' in conversation.messages[0]['content']
     assert conversation.messages[2]['tool_call_id'] == 'fix-1'
+
+
+# ----- extra checks added while verifying the repair loop -----
+
+SYNTAX_ERROR = 'def total(numbers:\n    return 0\n'
+
+
+def test_examples_unchanged_says_unknown_for_a_file_that_does_not_parse(repo):
+    Path('totals.py').write_text(BROKEN, encoding='utf-8')
+    original = read_examples('totals.py')
+    Path('totals.py').write_text(SYNTAX_ERROR, encoding='utf-8')
+    assert examples_unchanged('totals.py', original) is None
+
+
+def test_second_prompt_contains_the_new_report(repo):
+    start(repo)
+    still_wrong = BROKEN.replace('len(numbers)', 'sum(numbers) + 1')   # gives 7
+    chat = FakeChat(edit('totals.py', still_wrong), edit('totals.py', FIXED))
+    assert repair(chat, 'totals.py') is True
+    assert len(chat.prompts) == 2
+    assert 'Got:\n    3' in chat.prompts[0]      # len([1, 2, 3]) was 3
+    assert 'Got:\n    7' in chat.prompts[1]      # the first attempt's answer
+
+
+def test_broken_syntax_then_a_real_fix_succeeds(repo):
+    start(repo)
+    chat = FakeChat(edit('totals.py', SYNTAX_ERROR), edit('totals.py', FIXED))
+    assert repair(chat, 'totals.py') is True
+    assert len(chat.prompts) == 2
+
+
+def test_removing_a_test_while_breaking_syntax_is_still_caught(repo):
+    """Cannot hide a deleted test behind a syntax error and fix it later."""
+    count = start(repo)
+    chat = FakeChat(
+        edit('totals.py', SYNTAX_ERROR),                                  # tests gone
+        edit('totals.py', DELETED_TEST.replace('len(', 'sum(')),          # "fixed"
+    )
+    assert repair(chat, 'totals.py') is False
+    # Restored to the last checked copy, which still has every original test.
+    assert Path('totals.py').read_text(encoding='utf-8') == BROKEN
+    assert commit_count(repo) == count + 2     # both attempts stay in history

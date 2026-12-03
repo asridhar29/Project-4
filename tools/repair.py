@@ -28,15 +28,16 @@ def read_examples(path):
 
 
 def examples_unchanged(path, original):
-    """Return False if any original example or answer is missing or different.
+    """Check that every original example and answer is still in the file.
 
-    Extra new tests are allowed. A file that does not parse right now cannot
-    pass its doctests, so it is not treated as a changed test.
+    Returns True if they are all still there (extra new tests are allowed),
+    False if one is missing or different, and None if the file does not
+    parse right now, so nobody can tell yet.
     """
     try:
         now = read_examples(path)
     except SyntaxError:
-        return True
+        return None
     except (OSError, UnicodeError):
         return False  # The file was deleted or is unreadable.
     return not (original - now)  # Counter subtraction keeps only what is missing.
@@ -74,12 +75,19 @@ def repair(chat, path, max_rounds=5):
         original = read_examples(path)
     except (SyntaxError, OSError, UnicodeError):
         return False  # Cannot tell which tests to protect.
+    # The last version of the file whose tests were checked and are intact.
+    # Normally that is just the file as it was before this attempt. It only
+    # differs after an attempt that left the file unparseable, which cannot
+    # be checked, so a test removed during that attempt is still caught.
+    checked_copy = Path(path).read_bytes()
     for _ in range(max_rounds):
-        before_attempt = Path(path).read_bytes()
         chat.send_message(make_prompt(path, report))
-        if not examples_unchanged(path, original):
-            Path(path).write_bytes(before_attempt)
+        verdict = examples_unchanged(path, original)
+        if verdict is False:
+            Path(path).write_bytes(checked_copy)
             return False
+        if verdict is True:
+            checked_copy = Path(path).read_bytes()
         code, report = run_doctests(path)
         if code == 0:
             return True
