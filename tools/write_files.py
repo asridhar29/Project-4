@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import git
+from tools.diffs import apply_diff, check_diff
 from tools.doctests import run_doctests
 from tools.gitutil import PREFIX, check_path, commit_files
 
@@ -17,7 +18,7 @@ def check_request(files, commit_message):
     >>> check_request([], 'add a')
     'Error: files must be a non-empty list'
     >>> check_request([{'path': 'a.txt'}], 'add a')
-    "Error: a.txt needs 'contents'"
+    "Error: a.txt needs either 'contents' or 'diff'"
     """
     if not isinstance(commit_message, str) or not commit_message.strip():
         return 'Error: commit_message is required'
@@ -41,10 +42,24 @@ def check_request(files, commit_message):
 
 
 def check_entry(entry):
-    """Check one file entry. Return None or a message."""
+    """Check one file entry. Return None or a message.
+
+    An entry has either 'contents' (write the whole file) or 'diff'
+    (a unified diff that edits an existing file), never both.
+    """
     path = entry['path']
-    if not isinstance(entry.get('contents'), str):
-        return f"Error: {path} needs 'contents'"
+    contents = entry.get('contents')
+    diff = entry.get('diff')
+    if contents is not None and diff is not None:
+        return f"Error: {path} has both 'contents' and 'diff'; give only one"
+    if contents is None and diff is None:
+        return f"Error: {path} needs either 'contents' or 'diff'"
+    if diff is not None:
+        if not isinstance(diff, str):
+            return f"Error: the 'diff' for {path} must be text"
+        return check_diff(path, diff)
+    if not isinstance(contents, str):
+        return f"Error: the 'contents' for {path} must be text"
     if Path(path).is_dir():
         return f'Error: {path} is a folder'
     for parent in Path(path).parents:
@@ -76,8 +91,9 @@ def undo(repo, backups):
 def write_files(files, commit_message):
     """Write all files, make one commit, and return doctest reports.
 
-    Every entry is a dictionary with a 'path' and its 'contents'. The files
-    are checked first, so a bad entry changes nothing. The commit message
+    Every entry is a dictionary with a 'path' and either its 'contents' or a
+    unified 'diff' for an existing file. All entries are checked first, so a
+    bad entry changes nothing. The commit message
     is "[docchat] <commit_message>".
 
     >>> write_files([{'path': '/etc/x', 'contents': 'no'}], 'bad')
@@ -96,12 +112,15 @@ def write_files(files, commit_message):
         backups[path] = Path(path).read_bytes() if Path(path).is_file() else None
     try:
         for entry in files:
+            if entry.get('diff') is not None:
+                apply_diff(entry['diff'])
+                continue
             target = Path(entry['path'])
             target.parent.mkdir(parents=True, exist_ok=True)
             # newline='' keeps the text exactly as given (no Windows \r\n).
             target.write_text(entry['contents'], encoding='utf-8', newline='')
         made_commit = commit_files(repo, paths, commit_message)
-    except (OSError, git.GitError) as error:
+    except (OSError, ValueError, git.GitError) as error:
         undo(repo, backups)
         return f'Error: {error}. No changes were kept.'
     finally:

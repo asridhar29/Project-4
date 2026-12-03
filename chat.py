@@ -48,20 +48,22 @@ tool_specs = [
             'path': {'type': 'string'}}, 'required': ['path']}}},
     {'type': 'function', 'function': {
         'name': 'write_file',
-        'description': 'Write a UTF-8 file and commit it. Returns the doctest '
+        'description': 'Write a UTF-8 file (contents) or edit an existing one with '
+                       'a unified diff (diff), and commit it. Returns the doctest '
                        'report for Python files.',
         'parameters': {'type': 'object', 'properties': {
             'path': {'type': 'string'}, 'contents': {'type': 'string'},
-            'commit_message': {'type': 'string'}},
-            'required': ['path', 'contents', 'commit_message']}}},
+            'commit_message': {'type': 'string'}, 'diff': {'type': 'string'}},
+            'required': ['path', 'commit_message']}}},
     {'type': 'function', 'function': {
         'name': 'write_files',
         'description': 'Write several UTF-8 files in one commit. Returns doctest '
                        'reports for Python files.',
         'parameters': {'type': 'object', 'properties': {
             'files': {'type': 'array', 'items': {'type': 'object', 'properties': {
-                'path': {'type': 'string'}, 'contents': {'type': 'string'}},
-                'required': ['path', 'contents']}},
+                'path': {'type': 'string'}, 'contents': {'type': 'string'},
+                'diff': {'type': 'string'}},
+                'required': ['path']}},
             'commit_message': {'type': 'string'}},
             'required': ['files', 'commit_message']}}},
     {'type': 'function', 'function': {

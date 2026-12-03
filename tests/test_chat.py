@@ -138,7 +138,7 @@ def test_tool_error_is_sent_back_to_the_model(repo):
     request = ChatCompletionMessage(
         role='assistant', content=None,
         tool_calls=[{'id': 'call-1', 'type': 'function', 'function': {
-            'name': 'write_file', 'arguments': '{"path": "x.txt"}'}}],
+            'name': 'write_file', 'arguments': '{"bogus": "x.txt"}'}}],
     )
     answer = ChatCompletionMessage(role='assistant', content='Sorry.')
     conversation = Chat()
