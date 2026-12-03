@@ -17,6 +17,7 @@ from tools.doctests import doctests
 from tools.write_file import write_file
 from tools.write_files import write_files
 from tools.rm import rm
+from tools.repair import repair
 
 functions = {
     'calculate': calculate, 'ls': ls, 'cat': cat, 'grep': grep,
@@ -136,7 +137,10 @@ def repl(chat=None):
             if text.startswith('/'):
                 name, *arguments = shlex.split(text[1:])
                 try:
-                    result = functions[name](*arguments)
+                    if name == 'repair':
+                        result = repair(chat, *arguments)
+                    else:
+                        result = functions[name](*arguments)
                 except (KeyError, ValueError, TypeError, OSError) as error:
                     result = f'Tool error: {error}'
                 print(result)
